@@ -1,0 +1,22 @@
+name: OIDC test
+
+on:
+  workflow_dispatch:   # adds a "Run workflow" button in GitHub
+
+permissions:
+  id-token: write      # lets the job request the OIDC token
+  contents: read
+
+jobs:
+  whoami:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Log into AWS with OIDC (no keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: eu-north-1
+
+      - name: Who am I?
+        run: aws sts get-caller-identity
+    
