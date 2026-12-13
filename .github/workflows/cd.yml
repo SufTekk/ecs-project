@@ -1,0 +1,97 @@
+name: CD
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "deploy or destroy"
+        required: true
+        default: deploy
+        type: choice
+        options: [deploy, destroy]
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: terraform-ecs     # only one deploy/destroy at a time
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-north-1
+  IMAGE_TAG: ${{ github.sha }}
+  APP_URL: https://tm.labs.sufyaanmoalim.co.uk
+
+jobs:
+  deploy:
+    if: inputs.action == 'deploy'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false   # so terraform output gives clean values
+
+      - name: Log into AWS with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform init
+        run: terraform init -input=false
+
+      - name: Create ECR first (image needs somewhere to go)
+        run: terraform apply -input=false -auto-approve -target=module.ecr
+
+      - name: Build and push image tagged with commit SHA
+        run: |
+          REPO=$(terraform output -raw ecr_repository_url)
+          aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin ${REPO%%/*}
+          docker build -t $REPO:$IMAGE_TAG ../app
+          docker push $REPO:$IMAGE_TAG
+
+      - name: Terraform apply (everything, using this SHA)
+        run: terraform apply -input=false -auto-approve -var="image_tag=$IMAGE_TAG"
+
+      - name: Wait for ECS service to be stable
+        run: aws ecs wait services-stable --cluster ecs-app-cluster --services ecs-app-service
+
+      - name: Health check
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fsS $APP_URL/health; then echo; echo "Healthy ?"; exit 0; fi
+            echo "Not ready yet ($i/20), waiting 15s..."; sleep 15
+          done
+          echo "Health check failed ?"; exit 1
+
+  destroy:
+    if: inputs.action == 'destroy'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - name: Log into AWS with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform init
+        run: terraform init -input=false
+
+      - name: Terraform destroy
+        run: terraform destroy -input=false -auto-approve
