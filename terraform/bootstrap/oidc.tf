@@ -9,7 +9,6 @@ resource "aws_iam_openid_connect_provider" "github" {
 resource "aws_iam_role" "github_actions" {
   name = "github-actions-ecs-project"
 
-  # Trust policy: WHO can wear this role
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -21,21 +20,21 @@ resource "aws_iam_role" "github_actions" {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
         }
         StringLike = {
-          # ONLY your repo, ONLY the main branch
-          "token.actions.githubusercontent.com:sub" = "repo:SufTekk/ecs-project:ref:refs/heads/main"
+          # ONLY your repo (by immutable ID), ONLY the main branch
+          "token.actions.githubusercontent.com:sub" = "repo:SufTekk@341016071/ecs-project@1486145313:ref:refs/heads/main"
         }
       }
     }]
   })
 }
 
-# 3a. Permissions: build everything EXCEPT IAM (ECR, ECS, VPC, ALB, ACM, Route 53, S3 state...)
+# 3a. Permissions: build everything EXCEPT IAM
 resource "aws_iam_role_policy_attachment" "power_user" {
   role       = aws_iam_role.github_actions.name
   policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
 }
 
-# 3b. The one IAM bit Terraform needs: manage the ECS execution role, and nothing else
+# 3b. The one IAM bit Terraform needs: manage the ECS execution role, nothing else
 resource "aws_iam_role_policy" "ecs_iam" {
   name = "manage-ecs-execution-role"
   role = aws_iam_role.github_actions.id
